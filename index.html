@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Blocks every network request this page could make, so keys cannot leave it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Idena flip key export</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f5f6f7, #17181a);
+    --card: light-dark(#fff, #212326);
+    --text: light-dark(#53565c, #e6e7e9);
+    --muted: light-dark(#6b7078, #a3a7ad);
+    --border: light-dark(#d2d4d9, #45494f);
+    --field: light-dark(#fff, #1b1d1f);
+    --accent: #3d6fe0;
+    --error: light-dark(#c62f2f, #ff8080);
+    --warn-bg: light-dark(#fff5e0, #3a2f17);
+    --warn-text: light-dark(#6e4a00, #f3d9a0);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 32px 16px;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 28px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  h1 { margin: 0 0 4px; font-size: 22px; line-height: 1.3; }
+  h2 { margin: 0 0 12px; font-size: 17px; }
+  p { margin: 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .field { margin-top: 20px; }
+  label { display: block; margin-bottom: 4px; font-weight: 600; }
+  input, textarea {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    padding: 9px 11px;
+    background: var(--field);
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font: inherit;
+  }
+  textarea, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  code { overflow-wrap: anywhere; }
+  textarea { min-height: 84px; resize: vertical; word-break: break-all; }
+  #epoch { max-width: 140px; }
+  [aria-invalid="true"] { border-color: var(--error); }
+  .error { margin-top: 6px; color: var(--error); font-size: 13px; }
+  .error:empty { display: none; }
+  button {
+    padding: 9px 16px;
+    background: transparent;
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button[type="submit"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .6; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .actions { display: flex; gap: 10px; margin-top: 24px; }
+  #results { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--border); }
+  .result { margin-top: 18px; }
+  .result-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .result-head button { padding: 3px 10px; font-size: 13px; }
+  .result code {
+    display: block;
+    margin: 6px 0;
+    padding: 10px 12px;
+    background: var(--bg);
+    border-radius: 6px;
+    user-select: all;
+  }
+  .warning { margin-top: 20px; padding: 10px 12px; background: var(--warn-bg); color: var(--warn-text); border-radius: 6px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Idena flip key export</h1>
+  <p class="muted">Runs entirely in this page. Nothing is sent or stored, and it works offline.</p>
+
+  <!-- The inputs have no name attributes, so a native form submit could never put them in a URL. -->
+  <form id="form" autocomplete="off" novalidate>
+    <div class="field">
+      <label for="key">Encrypted private key</label>
+      <p class="muted" id="key-hint">From “Export my private key” in the Idena app settings, or the node’s <code>dna_exportKey</code>.</p>
+      <textarea id="key" spellcheck="false" autocapitalize="off" autocorrect="off" aria-describedby="key-hint key-error"></textarea>
+      <p class="error" id="key-error" role="alert"></p>
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <p class="muted" id="password-hint">The password chosen when the key was exported.</p>
+      <input id="password" type="password" autocomplete="off" aria-describedby="password-hint password-error">
+      <p class="error" id="password-error" role="alert"></p>
+    </div>
+    <div class="field">
+      <label for="epoch">Epoch</label>
+      <p class="muted" id="epoch-hint">The epoch in which the flips were submitted.</p>
+      <input id="epoch" type="text" inputmode="numeric" aria-describedby="epoch-hint epoch-error">
+      <p class="error" id="epoch-error" role="alert"></p>
+    </div>
+    <div class="actions">
+      <button type="submit" id="submit">Calculate flip keys</button>
+      <button type="reset">Clear</button>
+    </div>
+    <p class="error" id="form-error" role="alert"></p>
+  </form>
+
+  <section id="results" aria-labelledby="results-title" tabindex="-1" hidden>
+    <h2 id="results-title">Flip keys for epoch <span id="out-epoch"></span></h2>
+    <p class="muted">Identity address (check that it is yours)</p>
+    <code id="out-address"></code>
+
+    <div class="result">
+      <div class="result-head"><strong>flipPublicKey</strong><button type="button" data-copy="out-public">Copy</button></div>
+      <code id="out-public"></code>
+      <p class="muted">Decrypts the public part of each flip you submitted in this epoch.</p>
+    </div>
+    <div class="result">
+      <div class="result-head"><strong>flipPrivateKey</strong><button type="button" data-copy="out-private">Copy</button></div>
+      <code id="out-private"></code>
+      <p class="muted">Decrypts the private part of each flip you submitted in this epoch.</p>
+    </div>
+    <p class="warning"><strong>Both values are secret decryption keys</strong>, including the one Idena names “public”. Anyone holding them can read your flips for this epoch, so do not share them before that epoch’s validation is over.</p>
+  </section>
+</main>
+
+<script>
+'use strict'
+
+/* ---------- Bytes ---------- */
+
+const utf8 = text => new TextEncoder().encode(text)
+const concat = (...parts) => Uint8Array.from(parts.flatMap(part => [...part]))
+const toHex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+const fromHex = hex => Uint8Array.from(hex.match(/../g) ?? [], pair => parseInt(pair, 16))
+const toBigInt = bytes => BigInt('0x' + toHex(bytes))
+const to32Bytes = number => fromHex(number.toString(16).padStart(64, '0'))
+
+/* ---------- Keccak-256 and SHA3-256 (identical except for the padding byte) ---------- */
+
+const MASK64 = (1n << 64n) - 1n
+const rotl64 = (x, n) => ((x << n) | (x >> (64n - n))) & MASK64
+
+const KECCAK_ROUND_CONSTANTS = [
+  0x0000000000000001n, 0x0000000000008082n, 0x800000000000808an, 0x8000000080008000n,
+  0x000000000000808bn, 0x0000000080000001n, 0x8000000080008081n, 0x8000000000008009n,
+  0x000000000000008an, 0x0000000000000088n, 0x0000000080008009n, 0x000000008000000an,
+  0x000000008000808bn, 0x800000000000008bn, 0x8000000000008089n, 0x8000000000008003n,
+  0x8000000000008002n, 0x8000000000000080n, 0x000000000000800an, 0x800000008000000an,
+  0x8000000080008081n, 0x8000000000008080n, 0x0000000080000001n, 0x8000000080008008n,
+]
+
+// `s` holds the 25 lanes of the state; lane (x, y) is at index x + 5 * y.
+function keccakPermute(s) {
+  for (const roundConstant of KECCAK_ROUND_CONSTANTS) {
+    // theta
+    const c = [0, 1, 2, 3, 4].map(x => s[x] ^ s[x + 5] ^ s[x + 10] ^ s[x + 15] ^ s[x + 20])
+    for (let i = 0; i < 25; i++) s[i] ^= c[(i + 4) % 5] ^ rotl64(c[(i + 1) % 5], 1n)
+    // rho and pi
+    let x = 1, y = 0, lane = s[1]
+    for (let t = 0; t < 24; t++) {
+      [x, y] = [y, (2 * x + 3 * y) % 5]
+      const next = s[x + 5 * y]
+      s[x + 5 * y] = rotl64(lane, BigInt(((t + 1) * (t + 2) / 2) % 64))
+      lane = next
+    }
+    // chi
+    for (let row = 0; row < 25; row += 5) {
+      const r = s.slice(row, row + 5)
+      for (let i = 0; i < 5; i++) s[row + i] = r[i] ^ (~r[(i + 1) % 5] & MASK64 & r[(i + 2) % 5])
+    }
+    // iota
+    s[0] ^= roundConstant
+  }
+}
+
+function sponge256(message, paddingByte) {
+  const rate = 136
+  const padded = new Uint8Array((Math.floor(message.length / rate) + 1) * rate)
+  padded.set(message)
+  padded[message.length] ^= paddingByte
+  padded[padded.length - 1] ^= 0x80
+
+  const input = new DataView(padded.buffer)
+  const state = Array(25).fill(0n)
+  for (let block = 0; block < padded.length; block += rate) {
+    for (let i = 0; i < rate / 8; i++) state[i] ^= input.getBigUint64(block + i * 8, true)
+    keccakPermute(state)
+  }
+
+  const output = new DataView(new ArrayBuffer(32))
+  for (let i = 0; i < 4; i++) output.setBigUint64(i * 8, state[i], true)
+  return new Uint8Array(output.buffer)
+}
+
+const keccak256 = message => sponge256(message, 0x01)
+const sha3_256 = message => sponge256(message, 0x06)
+
+/* ---------- secp256k1 ---------- */
+
+const P = 2n ** 256n - 2n ** 32n - 977n
+const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n
+const G = [
+  0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n,
+  0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n,
+]
+
+const mod = (a, m) => ((a % m) + m) % m
+
+function invert(a, m) {
+  let [r0, r1, t0, t1] = [m, mod(a, m), 0n, 1n]
+  while (r1) {
+    const q = r0 / r1;
+    [r0, r1, t0, t1] = [r1, r0 - q * r1, t1, t0 - q * t1]
+  }
+  return mod(t0, m)
+}
+
+// Points are [x, y], and null is the point at infinity.
+function addPoints(a, b) {
+  if (!a) return b
+  if (!b) return a
+  const [[x1, y1], [x2, y2]] = [a, b]
+  if (x1 === x2 && mod(y1 + y2, P) === 0n) return null
+  const slope = x1 === x2
+    ? 3n * x1 * x1 * invert(2n * y1, P)
+    : (y2 - y1) * invert(x2 - x1, P)
+  const x3 = mod(slope * slope - x1 - x2, P)
+  return [x3, mod(slope * (x1 - x3) - y1, P)]
+}
+
+function multiplyG(scalar) {
+  let result = null
+  for (let point = G; scalar; scalar >>= 1n, point = addPoints(point, point)) {
+    if (scalar & 1n) result = addPoints(result, point)
+  }
+  return result
+}
+
+async function hmacSha256(key, ...parts) {
+  const algorithm = {name: 'HMAC', hash: 'SHA-256'}
+  const hmacKey = await crypto.subtle.importKey('raw', key, algorithm, false, ['sign'])
+  return new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, concat(...parts)))
+}
+
+// Deterministic ECDSA (RFC 6979) with low-s normalisation, as in libsecp256k1. Returns r || s.
+async function ecdsaSign(hash, privateKey) {
+  let v = new Uint8Array(32).fill(1)
+  let k = new Uint8Array(32)
+  for (const separator of [0, 1]) {
+    k = await hmacSha256(k, v, [separator], privateKey, hash)
+    v = await hmacSha256(k, v)
+  }
+  for (;;) {
+    v = await hmacSha256(k, v)
+    const nonce = toBigInt(v)
+    if (nonce > 0n && nonce < N) {
+      const r = multiplyG(nonce)[0] % N
+      const s = mod(invert(nonce, N) * (toBigInt(hash) + r * toBigInt(privateKey)), N)
+      if (r && s) return concat(to32Bytes(r), to32Bytes(s > N / 2n ? N - s : s))
+    }
+    k = await hmacSha256(k, v, [0])
+    v = await hmacSha256(k, v)
+  }
+}
+
+/* ---------- Idena ---------- */
+
+class FieldError extends Error {
+  constructor(field, message) {
+    super(message)
+    this.field = field
+  }
+}
+
+function parseEncryptedKey(text) {
+  const hex = text.replace(/\s/g, '').replace(/^0x/i, '')
+  if (!hex) throw new FieldError('key', 'Enter your encrypted private key.')
+  if (!/^[0-9a-f]+$/i.test(hex)) throw new FieldError('key', 'The encrypted key must contain only the characters 0–9 and a–f.')
+  // 12-byte nonce + 32-byte key + 16-byte authentication tag
+  if (hex.length !== 120) throw new FieldError('key', `The encrypted key must be 120 characters long, but this one has ${hex.length}.`)
+  return fromHex(hex)
+}
+
+function parseEpoch(text) {
+  const epoch = Number(text.trim())
+  // The node stores the epoch as a uint16.
+  if (!/^\d+$/.test(text.trim()) || epoch > 65535) throw new FieldError('epoch', 'Enter the epoch as a whole number from 0 to 65535.')
+  return epoch
+}
+
+// AES-256-GCM, keyed with SHA3-256 of the password.
+async function decryptPrivateKey(encrypted, password) {
+  const aesKey = await crypto.subtle.importKey('raw', sha3_256(utf8(password)), 'AES-GCM', false, ['decrypt'])
+  let privateKey
+  try {
+    privateKey = new Uint8Array(await crypto.subtle.decrypt(
+      {name: 'AES-GCM', iv: encrypted.slice(0, 12)}, aesKey, encrypted.slice(12)))
+  } catch {
+    throw new FieldError('password', 'Could not decrypt the key. The password is wrong, or the encrypted key was not copied correctly.')
+  }
+  const scalar = toBigInt(privateKey)
+  if (scalar === 0n || scalar >= N) throw new FieldError('key', 'This decrypted correctly, but it does not contain a valid Idena private key.')
+  return privateKey
+}
+
+function privateKeyToAddress(privateKey) {
+  const [x, y] = multiplyG(toBigInt(privateKey))
+  return keccak256(concat(to32Bytes(x), to32Bytes(y))).slice(12)
+}
+
+// Matches generateFlipEncryptionKey in idena-go and generateFlipKey in idena-web: the first
+// 40 bytes of a signature over the seed text are reduced to a secp256k1 private key.
+async function deriveFlipKey(seedPrefix, epoch, privateKey) {
+  const signature = await ecdsaSign(keccak256(utf8(seedPrefix + epoch)), privateKey)
+  return to32Bytes(toBigInt(signature.slice(0, 40)) % (N - 1n) + 1n)
+}
+
+async function exportFlipKeys(encryptedKeyText, password, epochText) {
+  const encryptedKey = parseEncryptedKey(encryptedKeyText)
+  const epoch = parseEpoch(epochText)
+  const privateKey = await decryptPrivateKey(encryptedKey, password)
+  return {
+    epoch,
+    address: '0x' + toHex(privateKeyToAddress(privateKey)),
+    flipPublicKey: '0x' + toHex(await deriveFlipKey('flip-key-for-epoch-', epoch, privateKey)),
+    flipPrivateKey: '0x' + toHex(await deriveFlipKey('flip-private-key-for-epoch-', epoch, privateKey)),
+  }
+}
+
+/* ---------- Page ---------- */
+
+const $ = id => document.getElementById(id)
+let currentRun = 0
+
+function showResults({epoch, address, flipPublicKey, flipPrivateKey}) {
+  $('out-epoch').textContent = epoch
+  $('out-address').textContent = address
+  $('out-public').textContent = flipPublicKey
+  $('out-private').textContent = flipPrivateKey
+}
+
+function showError(error) {
+  const field = error instanceof FieldError ? error.field : 'form'
+  $(`${field}-error`).textContent = error.message
+  if (field === 'form') return
+  $(field).setAttribute('aria-invalid', 'true')
+  $(field).focus()
+}
+
+// Also abandons any calculation in progress, so results never disagree with the inputs.
+function clearOutput() {
+  currentRun++
+  $('results').hidden = true
+  showResults({epoch: '', address: '', flipPublicKey: '', flipPrivateKey: ''})
+  $('submit').disabled = false
+  for (const field of ['key', 'password', 'epoch', 'form']) {
+    $(`${field}-error`).textContent = ''
+    $(field).removeAttribute('aria-invalid')
+  }
+}
+
+$('form').addEventListener('input', clearOutput)
+$('form').addEventListener('reset', clearOutput)
+
+$('form').addEventListener('submit', async event => {
+  event.preventDefault()
+  clearOutput()
+  const run = currentRun
+  $('submit').disabled = true
+  try {
+    if (!globalThis.crypto?.subtle) {
+      throw new Error('This browser only allows encryption on secure pages. Open this file directly from your disk, or over https.')
+    }
+    const keys = await exportFlipKeys($('key').value, $('password').value, $('epoch').value)
+    if (run !== currentRun) return
+    showResults(keys)
+    $('results').hidden = false
+    $('results').focus()
+  } catch (error) {
+    if (run === currentRun) showError(error)
+  } finally {
+    if (run === currentRun) $('submit').disabled = false
+  }
+})
+
+for (const button of document.querySelectorAll('[data-copy]')) {
+  button.addEventListener('click', async () => {
+    const output = $(button.dataset.copy)
+    try {
+      await navigator.clipboard.writeText(output.textContent)
+      button.textContent = 'Copied'
+    } catch {
+      getSelection().selectAllChildren(output)
+      button.textContent = 'Selected, now press copy'
+    }
+    setTimeout(() => { button.textContent = 'Copy' }, 2000)
+  })
+}
+</script>
+</body>
+</html>
